@@ -356,6 +356,33 @@ public class AuthProviderIT {
     }
 
     @Test
+    public void startFlowWithResourceIndicatorsSuccess()
+        throws ExecutionException, InterruptedException, TimeoutException {
+        authProvider.withResources("res1", "res2");
+
+        enqueueCallback(TOKEN_EXPIRY);
+        authProvider.startFlow(context, flowResponseCallback);
+        waitForAsync.get(10, TimeUnit.SECONDS);
+
+        verifyWellKnown(1);
+        verifyAuthorize(1);
+        verifyTokenExchange(1);
+        verifyRefreshToken(0);
+        verifyLogoutUrl(0);
+
+        // RFC 8707 requires "resource" to be repeatable rather than a single
+        // combined value, so it is asserted separately from verifyAuthorize().
+        wireMockServer.verify(
+            1,
+            WireMock.getRequestedFor(
+                WireMock.urlMatching(
+                    "/default/authorize\\?resource=res1&resource=res2&.*"
+                )
+            )
+        );
+    }
+
+    @Test
     public void startFlowConfigurationError()
         throws NoSuchFieldException, IllegalAccessException, ExecutionException, InterruptedException, TimeoutException {
         expectedAuthFlowException =

@@ -64,6 +64,7 @@ public class AuthProvider {
     private String[] scopes;
     private String[] prompts;
     private String[] audiences;
+    private String[] resources;
 
     private String loginHint;
     private String acrValues;
@@ -278,6 +279,23 @@ public class AuthProvider {
     @SuppressWarnings("unused")
     public AuthProvider withAudiences(String... audiences) {
         this.audiences = audiences;
+        return this;
+    }
+
+    /**
+     * <p>With this method, you can define one or more resource indicators as described by
+     * RFC 8707. Unlike {@link AuthProvider#withAudiences}, every value is sent as its own
+     * {@code resource} query parameter on the authorization request, since the specification
+     * requires the parameter to be repeatable rather than combined into a single value.</p>
+     *
+     * @param resources Resource indicator values to request access to
+     * @return {@link AuthProvider} instance
+     * @see <a href="https://datatracker.ietf.org/doc/html/rfc8707">RFC 8707: Resource Indicators for OAuth 2.0</a>
+     */
+    @NonNull
+    @SuppressWarnings("unused")
+    public AuthProvider withResources(String... resources) {
+        this.resources = resources;
         return this;
     }
 
@@ -755,7 +773,7 @@ public class AuthProvider {
         AuthorizationServiceConfiguration configuration
     ) {
         AuthorizationRequest.Builder requestBuilder = new AuthorizationRequest.Builder(
-            configuration,
+            configurationWithResourceIndicators(configuration),
             clientId,
             ResponseTypeValues.CODE,
             redirectUri
@@ -801,6 +819,43 @@ public class AuthProvider {
         requestBuilder.setAdditionalParameters(additionalParams);
 
         return requestBuilder.build();
+    }
+
+    /**
+     * AppAuth's {@code AuthorizationRequest.Builder#setAdditionalParameters} only accepts a
+     * {@code Map<String, String>}, so it cannot represent the repeated {@code resource} query
+     * parameter required by RFC 8707. Instead, the resource values are appended directly to the
+     * authorization endpoint URI: {@link AuthorizationRequest#toUri()} builds the final request
+     * URI via {@code configuration.authorizationEndpoint.buildUpon()}, so any query parameters
+     * already present on the endpoint are preserved and all other request parameters are simply
+     * appended after them.
+     */
+    private AuthorizationServiceConfiguration configurationWithResourceIndicators(
+        AuthorizationServiceConfiguration configuration
+    ) {
+        if (resources == null) {
+            return configuration;
+        }
+
+        Uri.Builder endpointBuilder = configuration.authorizationEndpoint.buildUpon();
+        boolean appended = false;
+        for (String resource : resources) {
+            if (resource != null && !resource.isBlank()) {
+                endpointBuilder.appendQueryParameter("resource", resource);
+                appended = true;
+            }
+        }
+
+        if (!appended) {
+            return configuration;
+        }
+
+        return new AuthorizationServiceConfiguration(
+            endpointBuilder.build(),
+            configuration.tokenEndpoint,
+            configuration.registrationEndpoint,
+            configuration.endSessionEndpoint
+        );
     }
 
     private void performTokenRequest(AuthorizationResponse response) {
