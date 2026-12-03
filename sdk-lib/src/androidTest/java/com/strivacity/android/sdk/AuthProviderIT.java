@@ -537,6 +537,62 @@ public class AuthProviderIT {
     }
 
     @Test
+    public void startFlowStepUpFailurePreservesStateWhenConfigurationChanged()
+        throws ExecutionException, InterruptedException, TimeoutException {
+        AtomicReference<String> accessToken = new AtomicReference<>();
+
+        // with resources, the stored configuration differs from the discovered one
+        authProvider.withResources("https://res1.example.com/");
+
+        enqueueCallback(TOKEN_EXPIRY);
+        authProvider.startFlow(context, capturingAccessToken(accessToken));
+        waitForAsync.get(10, TimeUnit.SECONDS);
+        String initialAccessToken = accessToken.get();
+
+        wireMockServer.stubFor(
+            WireMock
+                .post("/default/token")
+                .atPriority(1)
+                .withRequestBody(
+                    WireMock.containing("grant_type=authorization_code")
+                )
+                .willReturn(
+                    WireMock
+                        .aResponse()
+                        .withStatus(400)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"error\":\"invalid_grant\"}")
+                )
+        );
+
+        expectedAuthFlowException =
+            AuthFlowException.of("invalid_grant", null, null);
+        waitForAsync = new CompletableFuture<>();
+        authProvider.startFlow(
+            context,
+            flowResponseCallback,
+            Collections.emptyMap(),
+            true
+        );
+        waitForAsync.get(10, TimeUnit.SECONDS);
+
+        verifyWellKnown(2);
+        verifyAuthorize(2);
+        verifyTokenExchange(2);
+        verifyRefreshToken(0);
+        verifyLogoutUrl(0);
+
+        // the failed step-up did not touch the existing session
+        expectedAuthFlowException = null;
+        waitForAsync = new CompletableFuture<>();
+        authProvider.getAccessToken(capturingAccessToken(accessToken));
+        waitForAsync.get(10, TimeUnit.SECONDS);
+
+        assertThat(accessToken.get(), equalTo(initialAccessToken));
+        verifyRefreshToken(0);
+    }
+
+    @Test
     public void getAccessTokenSuccess()
         throws ExecutionException, InterruptedException, TimeoutException {
         enqueueCallback(TOKEN_EXPIRY);

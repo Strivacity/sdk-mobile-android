@@ -457,20 +457,25 @@ public class AuthProvider {
 
                 authStateManager.getCurrentState(authState -> {
                     try {
+                        // a step-up must not replace the stored state before its token exchange succeeded,
+                        // that exchange saves the new configuration
                         if (
-                            authState.getAuthorizationServiceConfiguration() ==
-                            null ||
-                            !objectMapper
-                                .readTree(
-                                    authState
-                                        .getAuthorizationServiceConfiguration()
-                                        .toJsonString()
-                                )
-                                .equals(
-                                    objectMapper.readTree(
-                                        configuration.toJsonString()
+                            !skipAuthenticationCheck &&
+                            (
+                                authState.getAuthorizationServiceConfiguration() ==
+                                null ||
+                                !objectMapper
+                                    .readTree(
+                                        authState
+                                            .getAuthorizationServiceConfiguration()
+                                            .toJsonString()
                                     )
-                                )
+                                    .equals(
+                                        objectMapper.readTree(
+                                            configuration.toJsonString()
+                                        )
+                                    )
+                            )
                         ) {
                             Log.i(TAG, "configuration changed");
                             authStateManager.setCurrentState(
