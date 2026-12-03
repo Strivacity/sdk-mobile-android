@@ -393,7 +393,7 @@ public class AuthProviderIT {
 
         Field issuerField = authProvider.getClass().getDeclaredField("issuer");
         issuerField.setAccessible(true);
-        issuerField.set(authProvider, Uri.parse("http://" + UUID.randomUUID()));
+        issuerField.set(authProvider, Uri.parse("http://localhost:1"));
 
         enqueueCallback(TOKEN_EXPIRY);
         authProvider.startFlow(context, flowResponseCallback);
