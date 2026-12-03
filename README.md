@@ -123,7 +123,6 @@ provider
 - If the StepUp fails, `sessionChangeCallback.failure` is called as well as the callback passed to `startFlow`, but the stored auth state is left untouched. The user is still authenticated with the previous tokens, so do not treat this failure as a logout.
 - The additional refresh token parameters are ignored when `skipAuthenticationCheck` is `true`, because no token refresh is attempted.
 - Process death during a StepUp is not supported. If the process is killed while the login page is open, the result is handled like a regular login, and an error may clear the stored auth state.
-- Known limitation: if `withResources()` is used, a StepUp may reset the stored auth state before the login page opens.
 
 ## Get access token
 
