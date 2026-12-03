@@ -361,7 +361,10 @@ public class AuthProviderIT {
     @Test
     public void startFlowWithResourceIndicatorsSuccess()
         throws ExecutionException, InterruptedException, TimeoutException {
-        authProvider.withResources("res1", "res2");
+        authProvider.withResources(
+            "https://res1.example.com",
+            "https://res2.example.com"
+        );
 
         enqueueCallback(TOKEN_EXPIRY);
         authProvider.startFlow(context, flowResponseCallback);
@@ -375,11 +378,12 @@ public class AuthProviderIT {
 
         // RFC 8707 requires "resource" to be repeatable rather than a single
         // combined value, so it is asserted separately from verifyAuthorize().
+        // The values must be absolute URIs, otherwise the mock OAuth2 server rejects them.
         wireMockServer.verify(
             1,
             WireMock.getRequestedFor(
                 WireMock.urlMatching(
-                    "/default/authorize\\?resource=res1&resource=res2&.*"
+                    "/default/authorize\\?resource=https%3A%2F%2Fres1\\.example\\.com&resource=https%3A%2F%2Fres2\\.example\\.com&.*"
                 )
             )
         );
