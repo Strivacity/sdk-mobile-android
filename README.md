@@ -110,7 +110,7 @@ provider.startFlow(context, callback, additionalRefreshTokenParameters);
 ### StepUp authentication
 
 By default, `startFlow` returns the current tokens without opening the login page if the stored auth state is already authenticated.  
-To start a StepUp authentication for an already authenticated user, define the requested `acr_values` and the `login_hint` on the provider, and pass `true` as the `skipAuthenticationCheck` parameter of `startFlow`. The authentication check is skipped and the login page is always opened.
+To start a StepUp authentication for an already authenticated user, pass `true` as the `skipAuthenticationCheck` parameter of `startFlow`. The authentication check is skipped and the login page is always opened. Optionally, define the requested `acr_values` and the `login_hint` on the provider as a convenience; neither is required.
 
 ```text
 provider

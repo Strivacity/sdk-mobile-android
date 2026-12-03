@@ -4,6 +4,9 @@
 	<string name="access_token">Access Token</string>
 	<string name="logout">Logout</string>
 	<string name="get_last_claims">Get last claims</string>
+	<string name="trigger_step_up">Trigger step up</string>
+	<string name="toast_step_up_completed">Step up completed</string>
+	<string name="toast_step_up_failed">Step up failed: %1$s</string>
 	<string name="get_access_token">Get Access Token and additional params</string>
 	<string name="docs_url_custom_audiences">https://docs.strivacity.com/docs/oauth2-oidc-properties-setup#allowed-custom-audiences</string>
 	<string name="toast_error_failed_open_intent">Could not open Docs page for custom audiences</string>

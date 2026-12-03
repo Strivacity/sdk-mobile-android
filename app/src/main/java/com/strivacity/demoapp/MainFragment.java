@@ -8,6 +8,7 @@ import android.view.ViewGroup;
 import android.widget.TableLayout;
 import android.widget.TableRow;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -16,8 +17,10 @@ import androidx.lifecycle.ViewModelProvider;
 import androidx.navigation.Navigation;
 
 import com.strivacity.android.sdk.AuthFlowException;
+import com.strivacity.android.sdk.AuthProvider;
 import com.strivacity.android.sdk.FlowResponseCallback;
 
+import java.util.Collections;
 import java.util.Map;
 
 public class MainFragment extends Fragment {
@@ -94,6 +97,17 @@ public class MainFragment extends Fragment {
                                     }
                                 });
                             });
+
+                        view
+                            .findViewById(R.id.triggerStepUp)
+                            .setOnClickListener(v ->
+                                triggerStepUp(
+                                    authProvider,
+                                    v,
+                                    claimTable,
+                                    additionalParamsTable
+                                )
+                            );
 
                         view
                             .findViewById(R.id.getAccessToken)
@@ -184,5 +198,71 @@ public class MainFragment extends Fragment {
                             });
                     })
             );
+    }
+
+    private void triggerStepUp(
+        AuthProvider authProvider,
+        View triggerButton,
+        TableLayout claimTable,
+        TableLayout additionalParamsTable
+    ) {
+        Log.i(TAG, "trigger step up");
+        triggerButton.setEnabled(false);
+        authProvider
+            .withPrompts("login")
+            .startFlow(
+                requireContext(),
+                stepUpCallback(
+                    triggerButton,
+                    claimTable,
+                    additionalParamsTable
+                ),
+                Collections.emptyMap(),
+                true
+            );
+    }
+
+    private FlowResponseCallback stepUpCallback(
+        View triggerButton,
+        TableLayout claimTable,
+        TableLayout additionalParamsTable
+    ) {
+        return new FlowResponseCallback() {
+            @Override
+            public void success(
+                @Nullable String accessToken,
+                @Nullable Map<String, Object> claims
+            ) {
+                Log.i(TAG, "step up success");
+                triggerButton.setEnabled(true);
+                // the displayed data belongs to the previous tokens
+                claimTable.removeAllViews();
+                additionalParamsTable.removeAllViews();
+                Toast
+                    .makeText(
+                        requireContext(),
+                        R.string.toast_step_up_completed,
+                        Toast.LENGTH_SHORT
+                    )
+                    .show();
+            }
+
+            @Override
+            public void failure(@NonNull AuthFlowException exception) {
+                Log.i(TAG, "step up failure");
+                // the previous session is still valid, so stay on this screen
+                triggerButton.setEnabled(true);
+                Toast
+                    .makeText(
+                        requireContext(),
+                        getString(
+                            R.string.toast_step_up_failed,
+                            exception.toString()
+                        ),
+                        Toast.LENGTH_LONG
+                    )
+                    .show();
+            }
+        };
     }
 }
