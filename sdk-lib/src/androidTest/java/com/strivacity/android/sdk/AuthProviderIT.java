@@ -435,6 +435,37 @@ public class AuthProviderIT {
     }
 
     @Test
+    public void startFlowTokenExchangeFailure()
+        throws ExecutionException, InterruptedException, TimeoutException {
+        wireMockServer.stubFor(
+            WireMock
+                .post("/default/token")
+                .atPriority(1)
+                .withRequestBody(
+                    WireMock.containing("grant_type=authorization_code")
+                )
+                .willReturn(
+                    WireMock
+                        .aResponse()
+                        .withStatus(400)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"error\":\"invalid_grant\"}")
+                )
+        );
+
+        expectedAuthFlowException =
+            AuthFlowException.of("invalid_grant", null, null);
+        authProvider.startFlow(context, flowResponseCallback);
+        waitForAsync.get(10, TimeUnit.SECONDS);
+
+        verifyWellKnown(1);
+        verifyAuthorize(1);
+        verifyTokenExchange(1);
+        verifyRefreshToken(0);
+        verifyLogoutUrl(0);
+    }
+
+    @Test
     public void startFlowStepUpSkipsAuthenticationCheck()
         throws ExecutionException, InterruptedException, TimeoutException {
         AtomicReference<String> accessToken = new AtomicReference<>();

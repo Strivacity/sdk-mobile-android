@@ -928,30 +928,23 @@ public class AuthProvider {
         }
 
         authStateManager.getCurrentState(currentState -> {
-            // a step-up exchanges into a fresh state, so the stored one stays untouched until success
-            AuthState authState = stepUp
-                ? new AuthState(response, null)
-                : currentState;
-
             try {
                 authService.performTokenRequest(
                     response.createTokenExchangeRequest(),
-                    authState.getClientAuthentication(),
+                    currentState.getClientAuthentication(),
                     (tokenResponse, exception) -> {
-                        if (!stepUp) {
+                        // a failed step-up must not touch the stored state
+                        if (!stepUp || exception == null) {
                             authStateManager.updateCurrentState(
                                 tokenResponse,
                                 exception
                             );
-                        } else if (tokenResponse != null) {
-                            authState.update(tokenResponse, null);
-                            authStateManager.setCurrentState(authState);
                         }
 
                         if (tokenResponse != null) {
                             sessionChangeCallback.success(
                                 tokenResponse.accessToken,
-                                extractClaimsFromAuthState(authState)
+                                extractClaimsFromAuthState(currentState)
                             );
                         } else {
                             if (exception != null) {
