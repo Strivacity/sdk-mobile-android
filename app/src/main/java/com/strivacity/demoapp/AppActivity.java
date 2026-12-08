@@ -9,6 +9,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.lifecycle.ViewModelProvider;
+import androidx.navigation.NavController;
+import androidx.navigation.NavDestination;
 import androidx.navigation.Navigation;
 
 import com.strivacity.android.sdk.AuthFlowException;
@@ -78,8 +80,16 @@ public class AppActivity extends AppCompatActivity {
     }
 
     private void navigate(int actionId) {
-        Navigation
-            .findNavController(this, R.id.nav_host_fragment)
-            .navigate(actionId);
+        NavController navController = Navigation.findNavController(
+            this,
+            R.id.nav_host_fragment
+        );
+        NavDestination currentDestination = navController.getCurrentDestination();
+        // a step up success reports a login while the main screen is already visible
+        if (
+            currentDestination == null ||
+            currentDestination.getAction(actionId) == null
+        ) return;
+        navController.navigate(actionId);
     }
 }

@@ -5,6 +5,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 
@@ -54,6 +55,7 @@ import java.lang.reflect.Field;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -61,6 +63,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 
 @RunWith(AndroidJUnit4.class)
 public class AuthProviderIT {
@@ -358,7 +361,10 @@ public class AuthProviderIT {
     @Test
     public void startFlowWithResourceIndicatorsSuccess()
         throws ExecutionException, InterruptedException, TimeoutException {
-        authProvider.withResources("res1", "res2");
+        authProvider.withResources(
+            "https://res1.example.com",
+            "https://res2.example.com"
+        );
 
         enqueueCallback(TOKEN_EXPIRY);
         authProvider.startFlow(context, flowResponseCallback);
@@ -372,11 +378,12 @@ public class AuthProviderIT {
 
         // RFC 8707 requires "resource" to be repeatable rather than a single
         // combined value, so it is asserted separately from verifyAuthorize().
+        // The values must be absolute URIs, otherwise the mock OAuth2 server rejects them.
         wireMockServer.verify(
             1,
             WireMock.getRequestedFor(
                 WireMock.urlMatching(
-                    "/default/authorize\\?resource=res1&resource=res2&.*"
+                    "/default/authorize\\?resource=https%3A%2F%2Fres1\\.example\\.com&resource=https%3A%2F%2Fres2\\.example\\.com&.*"
                 )
             )
         );
@@ -390,7 +397,7 @@ public class AuthProviderIT {
 
         Field issuerField = authProvider.getClass().getDeclaredField("issuer");
         issuerField.setAccessible(true);
-        issuerField.set(authProvider, Uri.parse("http://" + UUID.randomUUID()));
+        issuerField.set(authProvider, Uri.parse("http://localhost:1"));
 
         enqueueCallback(TOKEN_EXPIRY);
         authProvider.startFlow(context, flowResponseCallback);
@@ -425,6 +432,195 @@ public class AuthProviderIT {
         verifyTokenExchange(1);
         verifyRefreshToken(0);
         verifyLogoutUrl(0);
+    }
+
+    @Test
+    public void startFlowTokenExchangeFailure()
+        throws ExecutionException, InterruptedException, TimeoutException {
+        wireMockServer.stubFor(
+            WireMock
+                .post("/default/token")
+                .atPriority(1)
+                .withRequestBody(
+                    WireMock.containing("grant_type=authorization_code")
+                )
+                .willReturn(
+                    WireMock
+                        .aResponse()
+                        .withStatus(400)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"error\":\"invalid_grant\"}")
+                )
+        );
+
+        expectedAuthFlowException =
+            AuthFlowException.of("invalid_grant", null, null);
+        authProvider.startFlow(context, flowResponseCallback);
+        waitForAsync.get(10, TimeUnit.SECONDS);
+
+        verifyWellKnown(1);
+        verifyAuthorize(1);
+        verifyTokenExchange(1);
+        verifyRefreshToken(0);
+        verifyLogoutUrl(0);
+    }
+
+    @Test
+    public void startFlowStepUpSkipsAuthenticationCheck()
+        throws ExecutionException, InterruptedException, TimeoutException {
+        AtomicReference<String> accessToken = new AtomicReference<>();
+
+        enqueueCallback(TOKEN_EXPIRY);
+        authProvider.startFlow(context, capturingAccessToken(accessToken));
+        waitForAsync.get(10, TimeUnit.SECONDS);
+        String initialAccessToken = accessToken.get();
+
+        verifyWellKnown(1);
+        verifyAuthorize(1);
+        verifyTokenExchange(1);
+        verifyRefreshToken(0);
+        verifyLogoutUrl(0);
+
+        expectedClaims = Map.of("stepUpKey", "stepUpValue");
+        enqueueCallback(TOKEN_EXPIRY);
+        waitForAsync = new CompletableFuture<>();
+        authProvider.startFlow(
+            context,
+            capturingAccessToken(accessToken),
+            Collections.emptyMap(),
+            true
+        );
+        waitForAsync.get(10, TimeUnit.SECONDS);
+        String stepUpAccessToken = accessToken.get();
+
+        assertThat(stepUpAccessToken, is(not(equalTo(initialAccessToken))));
+
+        verifyWellKnown(2);
+        verifyAuthorize(2);
+        verifyTokenExchange(2);
+        verifyRefreshToken(0);
+        verifyLogoutUrl(0);
+
+        // the stored state holds the step-up tokens, not a mix of old and new ones
+        waitForAsync = new CompletableFuture<>();
+        authProvider.getAccessToken(capturingAccessToken(accessToken));
+        waitForAsync.get(10, TimeUnit.SECONDS);
+
+        assertThat(accessToken.get(), equalTo(stepUpAccessToken));
+
+        authProvider.getLastRetrievedClaims(claims -> {
+            assertThat(claims, hasKey("stepUpKey"));
+            assertThat(claims, not(hasKey("key1")));
+        });
+    }
+
+    @Test
+    public void startFlowStepUpFailurePreservesState()
+        throws ExecutionException, InterruptedException, TimeoutException {
+        AtomicReference<String> accessToken = new AtomicReference<>();
+
+        enqueueCallback(TOKEN_EXPIRY);
+        authProvider.startFlow(context, capturingAccessToken(accessToken));
+        waitForAsync.get(10, TimeUnit.SECONDS);
+        String initialAccessToken = accessToken.get();
+
+        wireMockServer.stubFor(
+            WireMock
+                .post("/default/token")
+                .atPriority(1)
+                .withRequestBody(
+                    WireMock.containing("grant_type=authorization_code")
+                )
+                .willReturn(
+                    WireMock
+                        .aResponse()
+                        .withStatus(400)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"error\":\"invalid_grant\"}")
+                )
+        );
+
+        expectedAuthFlowException =
+            AuthFlowException.of("invalid_grant", null, null);
+        waitForAsync = new CompletableFuture<>();
+        authProvider.startFlow(
+            context,
+            flowResponseCallback,
+            Collections.emptyMap(),
+            true
+        );
+        waitForAsync.get(10, TimeUnit.SECONDS);
+
+        verifyWellKnown(2);
+        verifyAuthorize(2);
+        verifyTokenExchange(2);
+        verifyRefreshToken(0);
+        verifyLogoutUrl(0);
+
+        // the failed step-up did not touch the existing session
+        expectedAuthFlowException = null;
+        waitForAsync = new CompletableFuture<>();
+        authProvider.getAccessToken(capturingAccessToken(accessToken));
+        waitForAsync.get(10, TimeUnit.SECONDS);
+
+        assertThat(accessToken.get(), equalTo(initialAccessToken));
+        verifyRefreshToken(0);
+    }
+
+    @Test
+    public void startFlowStepUpFailurePreservesStateWhenConfigurationChanged()
+        throws ExecutionException, InterruptedException, TimeoutException {
+        AtomicReference<String> accessToken = new AtomicReference<>();
+
+        // with resources, the stored configuration differs from the discovered one
+        authProvider.withResources("https://res1.example.com/");
+
+        enqueueCallback(TOKEN_EXPIRY);
+        authProvider.startFlow(context, capturingAccessToken(accessToken));
+        waitForAsync.get(10, TimeUnit.SECONDS);
+        String initialAccessToken = accessToken.get();
+
+        wireMockServer.stubFor(
+            WireMock
+                .post("/default/token")
+                .atPriority(1)
+                .withRequestBody(
+                    WireMock.containing("grant_type=authorization_code")
+                )
+                .willReturn(
+                    WireMock
+                        .aResponse()
+                        .withStatus(400)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"error\":\"invalid_grant\"}")
+                )
+        );
+
+        expectedAuthFlowException =
+            AuthFlowException.of("invalid_grant", null, null);
+        waitForAsync = new CompletableFuture<>();
+        authProvider.startFlow(
+            context,
+            flowResponseCallback,
+            Collections.emptyMap(),
+            true
+        );
+        waitForAsync.get(10, TimeUnit.SECONDS);
+
+        verifyWellKnown(2);
+        verifyAuthorize(2);
+        verifyTokenExchange(2);
+        verifyRefreshToken(0);
+        verifyLogoutUrl(0);
+
+        // the failed step-up did not touch the existing session
+        expectedAuthFlowException = null;
+        waitForAsync = new CompletableFuture<>();
+        authProvider.getAccessToken(capturingAccessToken(accessToken));
+        waitForAsync.get(10, TimeUnit.SECONDS);
+
+        assertThat(accessToken.get(), equalTo(initialAccessToken));
+        verifyRefreshToken(0);
     }
 
     @Test
@@ -761,6 +957,26 @@ public class AuthProviderIT {
         ) {
             return new String(is.readAllBytes());
         }
+    }
+
+    private FlowResponseCallback capturingAccessToken(
+        AtomicReference<String> accessToken
+    ) {
+        return new FlowResponseCallback() {
+            @Override
+            public void success(
+                @Nullable String token,
+                @Nullable Map<String, Object> claims
+            ) {
+                accessToken.set(token);
+                flowResponseCallback.success(token, claims);
+            }
+
+            @Override
+            public void failure(@NonNull AuthFlowException exception) {
+                flowResponseCallback.failure(exception);
+            }
+        };
     }
 
     private void enqueueCallback(long expiry) {

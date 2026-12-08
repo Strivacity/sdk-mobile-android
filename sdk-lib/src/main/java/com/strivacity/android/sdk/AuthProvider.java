@@ -34,6 +34,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -70,6 +71,8 @@ public class AuthProvider {
     private String acrValues;
     private String uiLocales;
     private Uri postLogoutUri;
+
+    private volatile boolean stepUpInProgress;
 
     @Nullable
     private FlowResponseCallback flowResponseCallback;
@@ -200,7 +203,10 @@ public class AuthProvider {
             intent
         );
 
-        authStateManager.updateCurrentState(response, exception);
+        // a step-up must not touch the stored state until its token exchange succeeded
+        if (!stepUpInProgress) {
+            authStateManager.updateCurrentState(response, exception);
+        }
 
         if (response != null) {
             Log.i(TAG, "authorization success");
@@ -219,6 +225,9 @@ public class AuthProvider {
                 sessionChangeCallback.failure(AuthFlowException.UNEXPECTED);
             }
         }
+
+        // the step-up is over
+        stepUpInProgress = false;
     }
 
     /**
@@ -366,12 +375,11 @@ public class AuthProvider {
 
     /**
      * <p>Using this method you can perform a PKCE Authorization Code flow with token exchange.
-     * In the case of a successful login the {@link com.strivacity.android.sdk.FlowResponseCallback#success} method is called
-     * returning the accessToken and claims. If there is any error, the {@link com.strivacity.android.sdk.FlowResponseCallback#failure}
-     * method is called. If an authenticated state is found, then it returns the accessToken and claims without
+     * If an authenticated state is found, then it returns the accessToken and claims without
      * opening the login page in a custom tab.</p>
      *
-     * <p>Please make sure your client's "Token endpoint authentication method" is set to "None" on admin console!</p>
+     * <p>This is equivalent to calling {@link #startFlow(Context, FlowResponseCallback, Map, boolean)}
+     * with {@code skipAuthenticationCheck} set to {@code false}.</p>
      *
      * @param context                      Application context
      * @param callback                     {@link com.strivacity.android.sdk.FlowResponseCallback} instance that is called from this
@@ -386,9 +394,45 @@ public class AuthProvider {
         @Nullable FlowResponseCallback callback,
         Map<String, String> refreshTokenAdditionalParams
     ) {
+        startFlow(context, callback, refreshTokenAdditionalParams, false);
+    }
+
+    /**
+     * <p>Using this method you can perform a PKCE Authorization Code flow with token exchange.
+     * In the case of a successful login the {@link com.strivacity.android.sdk.FlowResponseCallback#success} method is called
+     * returning the accessToken and claims. If there is any error, the {@link com.strivacity.android.sdk.FlowResponseCallback#failure}
+     * method is called. If an authenticated state is found, then it returns the accessToken and claims without
+     * opening the login page in a custom tab, unless {@code skipAuthenticationCheck} is {@code true}.</p>
+     *
+     * <p>Please make sure your client's "Token endpoint authentication method" is set to "None" on admin console!</p>
+     *
+     * @param context                      Application context
+     * @param callback                     {@link com.strivacity.android.sdk.FlowResponseCallback} instance that is called from this
+     *                                     method for return the accessToken and claims, or any error messages. Important: those functions sometimes are not
+     *                                     called from the main thread.
+     * @param refreshTokenAdditionalParams Additional key-value parameter for token refreshing. Ignored when
+     *                                     {@code skipAuthenticationCheck} is {@code true}, because no token refresh is attempted.
+     * @param skipAuthenticationCheck      When {@code true}, the authenticated state check is skipped and the login page is
+     *                                     always opened in a custom tab, even if an authenticated state is found. Use it for
+     *                                     StepUp authentication together with {@link #withAcrValues} and {@link #withLoginHint}.
+     *                                     On success, the new tokens replace the stored ones. On failure or cancellation, the
+     *                                     stored state is left untouched.
+     * @throws NullPointerException if any field annotated with {@link androidx.annotation.NonNull} has null value
+     */
+    @SuppressWarnings("unused")
+    public void startFlow(
+        @NonNull Context context,
+        @Nullable FlowResponseCallback callback,
+        Map<String, String> refreshTokenAdditionalParams,
+        boolean skipAuthenticationCheck
+    ) {
         Preconditions.checkNotNull(context, "Context cannot be null");
 
         flowResponseCallback = callback;
+
+        BiConsumer<Consumer<Boolean>, Map<String, String>> authenticationCheck = skipAuthenticationCheck
+            ? AuthProvider::alwaysUnauthenticated
+            : this::checkAuthenticated;
 
         AuthorizationServiceConfiguration.fetchFromIssuer(
             issuer,
@@ -413,20 +457,25 @@ public class AuthProvider {
 
                 authStateManager.getCurrentState(authState -> {
                     try {
+                        // a step-up must not replace the stored state before its token exchange succeeded,
+                        // that exchange saves the new configuration
                         if (
-                            authState.getAuthorizationServiceConfiguration() ==
-                            null ||
-                            !objectMapper
-                                .readTree(
-                                    authState
-                                        .getAuthorizationServiceConfiguration()
-                                        .toJsonString()
-                                )
-                                .equals(
-                                    objectMapper.readTree(
-                                        configuration.toJsonString()
+                            !skipAuthenticationCheck &&
+                            (
+                                authState.getAuthorizationServiceConfiguration() ==
+                                null ||
+                                !objectMapper
+                                    .readTree(
+                                        authState
+                                            .getAuthorizationServiceConfiguration()
+                                            .toJsonString()
                                     )
-                                )
+                                    .equals(
+                                        objectMapper.readTree(
+                                            configuration.toJsonString()
+                                        )
+                                    )
+                            )
                         ) {
                             Log.i(TAG, "configuration changed");
                             authStateManager.setCurrentState(
@@ -443,7 +492,7 @@ public class AuthProvider {
                         );
                     }
 
-                    checkAuthenticated(
+                    authenticationCheck.accept(
                         isAuthenticated -> {
                             if (isAuthenticated) {
                                 Log.i(TAG, "state is authorized");
@@ -465,6 +514,7 @@ public class AuthProvider {
                                 // in case of process death, this will be null and original call site will not
                                 // get notified about the result
                                 flowResponseCallback = callback;
+                                stepUpInProgress = skipAuthenticationCheck;
 
                                 Intent completeIntent = new Intent(
                                     context,
@@ -743,6 +793,17 @@ public class AuthProvider {
     }
 
     /**
+     * Used instead of {@link #checkAuthenticated(Consumer, Map)} when the authentication check is
+     * skipped: it always reports an unauthenticated state.
+     */
+    private static void alwaysUnauthenticated(
+        Consumer<Boolean> authenticated,
+        Map<String, String> refreshTokenAdditionalParams
+    ) {
+        authenticated.accept(false);
+    }
+
+    /**
      * With this method you can get the last token response additional parameters. This can be
      * useful if you are using token refresh hook and you would like to pass additional information
      * back to your application.
@@ -859,26 +920,31 @@ public class AuthProvider {
     }
 
     private void performTokenRequest(AuthorizationResponse response) {
+        final boolean stepUp = stepUpInProgress;
+
         if (response == null) {
             sessionChangeCallback.failure(AuthFlowException.UNEXPECTED);
             return;
         }
 
-        authStateManager.getCurrentState(authState -> {
+        authStateManager.getCurrentState(currentState -> {
             try {
                 authService.performTokenRequest(
                     response.createTokenExchangeRequest(),
-                    authState.getClientAuthentication(),
+                    currentState.getClientAuthentication(),
                     (tokenResponse, exception) -> {
-                        authStateManager.updateCurrentState(
-                            tokenResponse,
-                            exception
-                        );
+                        // a failed step-up must not touch the stored state
+                        if (!stepUp || exception == null) {
+                            authStateManager.updateCurrentState(
+                                tokenResponse,
+                                exception
+                            );
+                        }
 
                         if (tokenResponse != null) {
                             sessionChangeCallback.success(
                                 tokenResponse.accessToken,
-                                extractClaimsFromAuthState(authState)
+                                extractClaimsFromAuthState(currentState)
                             );
                         } else {
                             if (exception != null) {

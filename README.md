@@ -33,6 +33,8 @@ Strivacity SDK for Android provides the possibility to build an application whic
 You can define your own storage logic using the [Storage](https://github.com/Strivacity/sdk-mobile-android/blob/main/sdk-lib/src/main/java/com/strivacity/android/sdk/Storage.java) interface.  
 Refresh token can be used to refresh the auth state instead of running authentication again.
 
+> **NOTE:** The SDK does not synchronize concurrent operations. It is the application's responsibility to guard against invoking SDK operations concurrently.
+
 ## Before you use the SDK
 
 You have to define your applicationId in the gradle file of your app:
@@ -104,6 +106,23 @@ FlowResponseCallback callback = new FlowResponseCallback() {
 Map<String, String> additionalRefreshTokenParameters = Map.of("key", "value");
 provider.startFlow(context, callback, additionalRefreshTokenParameters);
 ```
+
+### StepUp authentication
+
+By default, `startFlow` returns the current tokens without opening the login page if the stored auth state is already authenticated.  
+To start a StepUp authentication for an already authenticated user, pass `true` as the `skipAuthenticationCheck` parameter of `startFlow`. The authentication check is skipped and the login page is always opened. Optionally, define the requested `acr_values` and the `login_hint` on the provider as a convenience; neither is required.
+
+```text
+provider
+    .withAcrValues("your-acr-value")
+    .withLoginHint("user@example.com")
+    .startFlow(context, callback, Collections.emptyMap(), true);
+```
+
+- On success, the new id, access and refresh tokens replace the old ones in the storage, and `sessionChangeCallback.success` is called with the new access token.
+- If the StepUp fails, `sessionChangeCallback.failure` is called as well as the callback passed to `startFlow`, but the stored auth state is left untouched. The user is still authenticated with the previous tokens, so do not treat this failure as a logout.
+- The additional refresh token parameters are ignored when `skipAuthenticationCheck` is `true`, because no token refresh is attempted.
+- Process death during a StepUp is not supported. If the process is killed while the login page is open, the result is handled like a regular login, and an error may clear the stored auth state.
 
 ## Get access token
 
